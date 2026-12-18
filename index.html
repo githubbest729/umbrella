@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
 <title>Umbrella — An Interactive 3D Umbrella</title>
-<meta name="description" content="A beautiful, interactive 3D umbrella. Click or tap it to watch the ribs and canopy fold closed, then open again with a smooth 360° spin.">
+<meta name="description" content="A beautiful, interactive 3D umbrella. Click or tap it to watch the ribs and canopy fold closed, then open again with a smooth 360° spin. Drag to rotate, with gentle rain.">
 <link rel="canonical" href="https://githubbest729.github.io/umbrella/">
 <meta name="theme-color" content="#f1ece4">
 <meta name="color-scheme" content="light">
@@ -88,26 +88,76 @@
     width: 100%;
     height: 100%;
     display: block;
-    touch-action: manipulation;
+    touch-action: none;           /* we handle drag ourselves */
     outline: none;
   }
+
+  /* ---- Instructions ---- */
   .hint {
     position: absolute;
     left: 0;
     right: 0;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 30px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
     text-align: center;
+    text-transform: uppercase;
+    color: var(--ink);
+    pointer-events: none;
+  }
+  .hint-main {
     font-size: 12px;
     font-weight: 500;
     letter-spacing: .18em;
-    text-transform: uppercase;
-    color: var(--ink);
-    opacity: .8;
-    transition: opacity .25s ease;
-    pointer-events: none;
+    opacity: .85;
+    transition: opacity .28s ease, transform .28s ease, color .3s ease;
   }
-  .hint.swap { opacity: 0; }
-  .hint.focus { color: #b32035; }
+  .hint-main.out { opacity: 0; transform: translateY(5px); }
+  .hint-main.pre { opacity: 0; transform: translateY(-5px); transition: none; }
+  .hint-sub {
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: .22em;
+    opacity: .5;
+    transition: opacity .8s ease;
+  }
+  .hint.used .hint-sub { opacity: .32; }
+  .hint.focus .hint-main { color: #b32035; }
+  @media (max-height: 520px) {
+    .hint { bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); gap: 5px; }
+    .hint-main { font-size: 11px; }
+    .hint-sub { font-size: 9.5px; }
+  }
+
+  /* ---- Sound control ---- */
+  .snd {
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 14px);
+    right: calc(env(safe-area-inset-right, 0px) + 14px);
+    z-index: 3;
+    width: 42px;
+    height: 42px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 1px solid rgba(138, 130, 118, .32);
+    background: rgba(255, 255, 255, .55);
+    color: var(--ink);
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    transition: background .25s ease, color .25s ease, transform .25s ease, border-color .25s ease;
+    touch-action: manipulation;
+  }
+  .snd:hover { background: rgba(255, 255, 255, .85); transform: scale(1.06); }
+  .snd:focus-visible { outline: 2px solid #b32035; outline-offset: 3px; }
+  .snd[aria-pressed="true"] { color: #b32035; border-color: rgba(179, 32, 53, .4); background: rgba(255, 255, 255, .8); }
+  .snd .waves { display: none; }
+  .snd[aria-pressed="true"] .waves { display: inline; }
+  .snd[aria-pressed="true"] .mute { display: none; }
+
   .sr-only {
     position: absolute;
     width: 1px; height: 1px;
@@ -125,6 +175,9 @@
     text-align: center;
     padding: 24px;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .hint-main, .hint-sub, .snd { transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -132,8 +185,21 @@
   <h1 class="sr-only">Interactive 3D umbrella</h1>
   <div class="halo" aria-hidden="true"></div>
   <canvas id="umbrella" role="button" tabindex="0" aria-pressed="true"
-          aria-label="Umbrella, open. Activate to close it."></canvas>
-  <p class="hint" id="hint" aria-live="polite">Click the umbrella to close it</p>
+          aria-label="Umbrella, open. Press Enter or Space to close it. Use the left and right arrow keys to rotate it."></canvas>
+
+  <button class="snd" id="snd" type="button" aria-pressed="false" aria-label="Turn sound on" title="Sound off (M)">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/>
+      <g class="waves"><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></g>
+      <g class="mute"><path d="M16 9.5l5 5M21 9.5l-5 5"/></g>
+    </svg>
+  </button>
+
+  <div class="hint" id="hint">
+    <p class="hint-main" id="hintMain" aria-live="polite">Click to close</p>
+    <p class="hint-sub" id="hintSub">Drag to rotate</p>
+  </div>
   <noscript><p>Please enable JavaScript to see the interactive umbrella.</p></noscript>
 </main>
 
@@ -150,13 +216,16 @@
   const canvas = document.getElementById('umbrella');
   const ctx = canvas.getContext('2d');
   const hintEl = document.getElementById('hint');
+  const hintMain = document.getElementById('hintMain');
   const haloEl = document.querySelector('.halo');
+  const sndBtn = document.getElementById('snd');
   const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const fineHover = !!(window.matchMedia && window.matchMedia('(hover: hover)').matches);
 
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const rnd = Math.random;
 
   // ---- Geometry constants (world units; ribs are 0.92 long) ----
   const N = 8;          // canopy panels / ribs
@@ -214,20 +283,25 @@
   const st = {
     t: 1, tv: 0, tT: 1,      // openness spring
     f: 1, fv: 0,             // fabric tension (lags the ribs)
-    yaw: 0, yv: 0, yT: 0,    // spin spring
+    yaw: 0, yv: 0, yT: 0,    // spin spring / drag inertia
     hov: 0, press: 0,
     ptx: 0, pty: 0, ptxT: 0, ptyT: 0
   };
   let hovering = false, pressed = false, kbFocus = false;
+  let free = false;          // true while coasting after a drag (inertia)
+  let drag = null, suppressClick = false, usedDrag = false;
+  let dirty = true;          // used to avoid needless redraws in reduced-motion mode
+  let quality = 1, dprCap = 2;
 
   // ---- Canvas sizing ----
   let w = 1, h = 1, dpr = 1;
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    dpr = Math.min(window.devicePixelRatio || 1, dprCap);
     const r = canvas.getBoundingClientRect();
     w = Math.max(1, r.width); h = Math.max(1, r.height);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
+    dirty = true;
   }
   if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
   window.addEventListener('resize', resize);
@@ -237,7 +311,7 @@
   // ---- Physics (springs give natural, interruptible motion) ----
   function stepPhysics(dt) {
     const speed = reduce ? 3 : 1;
-    let k = (isOpen ? 34 : 22) * speed;
+    const k = (isOpen ? 34 : 22) * speed;
     const zeta = isOpen ? 0.72 : 1.0;           // slight snap when opening, none when closing
     const c = 2 * zeta * Math.sqrt(k);
     st.tv += (-k * (st.t - st.tT) - c * st.tv) * dt;
@@ -249,13 +323,19 @@
     st.f += st.fv * dt;
     st.f = clamp(st.f, 0, 1.1);
 
-    const wy = 4.2 * Math.sqrt(speed);
-    st.yv += (-wy * wy * (st.yaw - st.yT) - 2 * wy * st.yv) * dt;
-    st.yaw += st.yv * dt;
-
-    if (Math.abs(st.yv) < 1e-3 && Math.abs(st.yaw - st.yT) < 1e-3) {
-      const n = Math.floor(st.yaw / TAU);
-      if (n !== 0) { st.yaw -= n * TAU; st.yT -= n * TAU; }
+    if (drag && drag.moved) return;              // direct manipulation owns yaw
+    if (free) {
+      st.yaw += st.yv * dt;
+      st.yv *= Math.exp(-dt * 2.6);
+      if (Math.abs(st.yv) < 0.04) { free = false; st.yv = 0; st.yT = st.yaw; }
+    } else {
+      const wy = 4.2 * Math.sqrt(speed);
+      st.yv += (-wy * wy * (st.yaw - st.yT) - 2 * wy * st.yv) * dt;
+      st.yaw += st.yv * dt;
+      if (Math.abs(st.yv) < 1e-3 && Math.abs(st.yaw - st.yT) < 1e-3) {
+        const n = Math.floor(st.yaw / TAU);
+        if (n !== 0) { st.yaw -= n * TAU; st.yT -= n * TAU; }
+      }
     }
   }
   function stepSoft(dt) {
@@ -323,19 +403,215 @@
     return 'rgb(' + (r > 255 ? 255 : r | 0) + ',' + (g > 255 ? 255 : g | 0) + ',' + (b > 255 ? 255 : b | 0) + ')';
   }
 
-  function render(time) {
+  /* ================================================================== *
+   *  Rain, splashes, ripples and canopy droplets                        *
+   * ================================================================== */
+  const RMAX = 190;
+  const RX = new Float32Array(RMAX), RY = new Float32Array(RMAX), RV = new Float32Array(RMAX);
+  const RL = new Float32Array(RMAX), RD = new Float32Array(RMAX), RF = new Float32Array(RMAX);
+  const SLANT = 0.11;                 // horizontal drift per unit of fall
+  let rainN = 0;
+  const NB = 72;                      // canopy silhouette bins for rain collision
+  const binTop = new Float32Array(NB);
+  let binX0 = 0, binW = 1, floorY = 0, sf = 1;
+
+  function respawnDrop(i, initial) {
+    const d = RD[i] = rnd();
+    const dep = 0.4 + 0.6 * d;
+    RV[i] = (460 + 520 * dep) * sf;
+    RL[i] = RV[i] * 0.042;
+    RX[i] = rnd() * (w * 1.2 + 60) - 20;
+    RY[i] = initial ? rnd() * h : -RL[i] - rnd() * 70;
+    RF[i] = floorY + (d - 0.5) * 0.07 * h + rnd() * 8;
+  }
+
+  const SPM = 44;
+  const spT = new Uint8Array(SPM), spX = new Float32Array(SPM), spY = new Float32Array(SPM);
+  const spA = new Float32Array(SPM), spVX = new Float32Array(SPM), spVY = new Float32Array(SPM);
+  function addSplash(type, x, y) {
+    for (let i = 0; i < SPM; i++) if (!spT[i]) {
+      spT[i] = type; spX[i] = x; spY[i] = y; spA[i] = 0;
+      spVX[i] = (rnd() - 0.5) * 70 * sf; spVY[i] = -(50 + rnd() * 70) * sf;
+      return;
+    }
+  }
+
+  const DM = 56;
+  const dS = new Uint8Array(DM), dP = new Uint8Array(DM);
+  const dU = new Float32Array(DM), dSs = new Float32Array(DM), dV = new Float32Array(DM), dR = new Float32Array(DM);
+  const dX = new Float32Array(DM), dY = new Float32Array(DM), dVY = new Float32Array(DM), dA = new Float32Array(DM);
+  function spawnDroplet() {
+    for (let i = 0; i < DM; i++) if (!dS[i]) {
+      dS[i] = 1; dP[i] = (rnd() * N) | 0; dU[i] = 0.12 + 0.76 * rnd();
+      dSs[i] = 0.06 + 0.4 * rnd(); dV[i] = 0.02 + 0.05 * rnd(); dR[i] = 1.5 + rnd() * 1.7;
+      return;
+    }
+  }
+  let burstLeft = 0, burstTimer = 0, trickle = 2;
+  function startBurst(n, delay) { burstLeft = n; burstTimer = delay; }
+
+  function scheduleDroplets(dt) {
+    if (reduce) return;
+    if (burstLeft > 0) {
+      burstTimer -= dt;
+      if (burstTimer <= 0) { spawnDroplet(); burstLeft--; burstTimer = 0.03 + rnd() * 0.07; }
+    }
+    if (isOpen && st.t > 0.95) {
+      trickle -= dt;
+      if (trickle <= 0) { spawnDroplet(); trickle = 0.5 + rnd() * 1.1; }
+    }
+  }
+
+  function drawDrop(x, y, r, a, stretch) {
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(205,226,242,0.55)';
+    ctx.strokeStyle = 'rgba(55,80,105,0.5)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.ellipse(x, y, r, r * stretch, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.35 * stretch, Math.max(r * 0.3, 0.5), 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  function buildSilhouette() {
+    const span = 1.0 * SC;
+    binX0 = CX - span; binW = (2 * span) / NB;
+    binTop.fill(Infinity);
+    for (let k = 0; k < NV; k++) {
+      const b = ((sx[k] - binX0) / binW) | 0;
+      if (b >= 0 && b < NB && sy[k] < binTop[b]) binTop[b] = sy[k];
+    }
+    let first = -1, last = -1;
+    for (let b = 0; b < NB; b++) if (binTop[b] < Infinity) { if (first < 0) first = b; last = b; }
+    if (first < 0) return;
+    let prev = first;
+    for (let b = first + 1; b <= last; b++) {
+      if (binTop[b] < Infinity) {
+        if (b - prev > 1) for (let q = prev + 1; q < b; q++) binTop[q] = binTop[prev] + (binTop[b] - binTop[prev]) * (q - prev) / (b - prev);
+        prev = b;
+      }
+    }
+  }
+
+  function updateAndDrawRain(dt, behind) {
+    // update
+    for (let i = 0; i < rainN; i++) {
+      RY[i] += RV[i] * dt; RX[i] -= SLANT * RV[i] * dt;
+      const b = ((RX[i] - binX0) / binW) | 0;
+      if (b >= 0 && b < NB && binTop[b] < Infinity && RY[i] >= binTop[b]) {
+        if (rnd() < 0.5) addSplash(1, RX[i], binTop[b]);
+        respawnDrop(i, false);
+      } else if (RY[i] >= RF[i]) {
+        if (rnd() < 0.22) addSplash(2, RX[i], RF[i]);
+        respawnDrop(i, false);
+      } else if (RX[i] < -30) { respawnDrop(i, false); }
+    }
+    // floor ripples (drawn behind the umbrella)
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < SPM; i++) {
+      if (spT[i] !== 2) continue;
+      spA[i] += dt;
+      const life = 0.7, a = spA[i] / life;
+      if (a >= 1) { spT[i] = 0; continue; }
+      const r = (3 + 20 * a) * sf;
+      ctx.strokeStyle = 'rgba(95,110,130,' + (0.26 * (1 - a)) + ')';
+      ctx.beginPath(); ctx.ellipse(spX[i], spY[i], r, r * 0.28, 0, 0, TAU); ctx.stroke();
+    }
+    // streaks, batched in three depth buckets (3 strokes per frame)
+    const alpha = [0.10, 0.17, 0.26], lw = [0.8, 1.0, 1.25];
+    ctx.lineCap = 'round';
+    for (let bk = 0; bk < 3; bk++) {
+      ctx.strokeStyle = 'rgba(92,108,130,' + alpha[bk] + ')';
+      ctx.lineWidth = lw[bk] * Math.min(1, sf);
+      ctx.beginPath();
+      for (let i = 0; i < rainN; i++) {
+        const bi = RD[i] < 0.33 ? 0 : RD[i] < 0.66 ? 1 : 2;
+        if (bi !== bk) continue;
+        ctx.moveTo(RX[i], RY[i]);
+        ctx.lineTo(RX[i] + SLANT * RL[i], RY[i] - RL[i]);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function drawFrontEffects(dt) {
+    // canopy splashes
+    for (let i = 0; i < SPM; i++) {
+      if (spT[i] !== 1) continue;
+      spA[i] += dt;
+      const life = 0.38, a = spA[i] / life;
+      if (a >= 1) { spT[i] = 0; continue; }
+      const r = (1.5 + 7 * a) * sf;
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.55 * (1 - a)) + ')';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath(); ctx.ellipse(spX[i], spY[i], r, r * 0.38, 0, 0, TAU); ctx.stroke();
+      const t = spA[i];
+      ctx.fillStyle = 'rgba(235,245,255,' + (0.7 * (1 - a)) + ')';
+      const px = spX[i] + spVX[i] * t, py2 = spY[i] + spVY[i] * t + 700 * sf * t * t;
+      ctx.fillRect(px, py2, 1.4, 1.4);
+      ctx.fillRect(spX[i] - spVX[i] * 0.8 * t, spY[i] + spVY[i] * 0.85 * t + 700 * sf * t * t, 1.2, 1.2);
+    }
+    // droplets that slide down the canopy and drip off the rim
+    const vis = clamp((st.t - 0.35) / 0.4, 0, 1);
+    const acc = 0.75 * clamp(st.t, 0, 1);
+    const scl = clamp(SC / 420, 0.55, 1.3);
+    for (let i = 0; i < DM; i++) {
+      if (!dS[i]) continue;
+      if (dS[i] === 1) {
+        if (!isOpen && st.t < 0.5) { dS[i] = 0; continue; }
+        dV[i] = Math.min(dV[i] + acc * dt, 1.2);
+        if (rnd() < 0.012) dV[i] *= 0.35;              // stick-slip, like real water
+        dSs[i] += dV[i] * dt;
+        const s = Math.min(dSs[i], 1);
+        const fi = s * S, i0 = Math.min(S - 1, fi | 0), ff = fi - i0;
+        const fj = dU[i] * U, j0 = Math.min(U - 1, fj | 0), fjf = fj - j0;
+        const p = dP[i];
+        const a = idx(p, i0, j0), b = idx(p, i0, j0 + 1), c = idx(p, i0 + 1, j0), d = idx(p, i0 + 1, j0 + 1);
+        const x = (sx[a] * (1 - fjf) + sx[b] * fjf) * (1 - ff) + (sx[c] * (1 - fjf) + sx[d] * fjf) * ff;
+        const y = (sy[a] * (1 - fjf) + sy[b] * fjf) * (1 - ff) + (sy[c] * (1 - fjf) + sy[d] * fjf) * ff;
+        const outer = qInner[(p * S + i0) * U + j0] === 0;
+        if (dSs[i] >= 1) {
+          if (outer) { dS[i] = 2; dX[i] = x; dY[i] = y; dVY[i] = 60 * sf; dA[i] = 0; } else { dS[i] = 0; }
+          continue;
+        }
+        if (outer) drawDrop(x, y, dR[i] * scl, vis, 1.25);
+      } else {
+        dVY[i] += 1500 * sf * dt; dY[i] += dVY[i] * dt; dA[i] += dVY[i] * dt;
+        const al = vis * (1 - dA[i] / (130 * sf));
+        if (al <= 0.03) { dS[i] = 0; continue; }
+        drawDrop(dX[i], dY[i], dR[i] * scl * 0.85, al, 1.5);
+      }
+    }
+  }
+
+  /* ================================================================== *
+   *  Main render                                                        *
+   * ================================================================== */
+  function render(time, dt) {
     const t = st.t, f = st.f;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // ----- layout: umbrella is always centred, with generous empty space -----
-    const base = Math.min(w * 0.84 / 1.55, h * 0.64 / 1.39);
-    const boost = Math.min(1.15, (h * 0.72 / 1.39) / base);
-    SC = base * (1 + (boost - 1) * clamp(1 - t, 0, 1)) * (1 + 0.035 * st.hov) * (1 - 0.02 * st.press);
-    const bob = reduce ? 0 : Math.sin(time * 1.15) * 5;
-    CX = w / 2;
-    CYS = h / 2 - st.hov * 6 + bob;
+    // ----- layout: whole umbrella (handle included) always fits and stays centred -----
+    const reserve = clamp(h * 0.11, 46, 76);          // room for controls / instructions
+    const fitW = (w - 28) / 1.62;
+    const fitH = (h - 2 * reserve) / 1.46;
+    const base = Math.min(w * 0.84 / 1.55, h * 0.64 / 1.39, fitW, fitH);
+    const boost = Math.min(1.15, fitH / base, fitW / base);
+    const SCg = base * (1 + (boost - 1) * clamp(1 - t, 0, 1));   // ground-plane scale
+    SC = SCg * (1 + 0.035 * st.hov) * (1 - 0.02 * st.press);
+    sf = clamp(h / 800, 0.65, 1.3);
 
+    // ----- floating, sway, pop on open/close, lift while spinning -----
+    const bobY = reduce ? 0 : Math.sin(time * 1.15) * 5 + Math.sin(time * 0.67 + 1.3) * 1.8;
+    const swayX = reduce ? 0 : Math.sin(time * 0.6) * 2;
+    const pop = clamp(st.tv * 3.2, -10, 10);
+    const spinLift = reduce ? 0 : Math.min(Math.abs(st.yv), 7) * 1.4;
+    const up = st.hov * 6 - bobY + pop + spinLift;    // px above resting height
+    CX = w / 2 + swayX;
+    CYS = h / 2 - up;
+
+    const dragging = !!(drag && drag.moved);
     const yaw = st.yaw + (reduce ? 0 : 0.05 * Math.sin(time * 0.55)) + st.ptx * 0.35;
     const pitch = clamp(-0.12 - st.pty * 0.14, -0.26, 0.05);
     CY = Math.cos(yaw); SY = Math.sin(yaw);
@@ -431,9 +707,8 @@
         const it = newItem();
         it.z = (vz[a] + vz[b]) * 0.5 - 0.012;
         if (inner) {
-          const x0 = sx[a], y0 = sy[a], x1 = sx[b], y1 = sy[b];
           const kk = D / (D + it.z);
-          it.k = 1; it.x0 = x0; it.y0 = y0; it.x1 = x1; it.y1 = y1; it.w = 0.012 * SC * kk; it.pal = RIBMETAL;
+          it.k = 1; it.x0 = sx[a]; it.y0 = sy[a]; it.x1 = sx[b]; it.y1 = sy[b]; it.w = 0.012 * SC * kk; it.pal = RIBMETAL;
         } else {
           it.k = 3; it.x0 = sx[a]; it.y0 = sy[a]; it.x1 = sx[b]; it.y1 = sy[b]; it.w = 0.9; it.c1 = 'rgba(45,18,22,0.26)';
         }
@@ -498,32 +773,48 @@
     proj(0, 0.11, 0); hitAxis[0] = oX; hitAxis[1] = oY;
     proj(0, SHAFT_BOTTOM, 0); hitAxis[2] = oX; hitAxis[3] = oY;
 
-    // ----- ground shadow (soft, reacts to canopy size and hover) -----
+    // ----- ground reference + canopy silhouette for rain -----
+    floorY = h / 2 + 0.80 * SCg;
+    buildSilhouette();
+
+    // ----- dynamic ground shadow: size follows the canopy, softness/strength follow height -----
     {
       const rim = pr[S];
-      const rx = (0.08 + rim * 0.82) * SC, ry = rx * 0.13;
-      const cyShadow = h / 2 + 0.80 * SC;
-      const lift = reduce ? 0 : (bob + 5) / 10;
-      const a = (0.20 - 0.05 * st.hov) * (1 - 0.18 * lift);
+      const hgt = clamp(up / 22, -0.5, 1.2);
+      const rx = (0.08 + rim * 0.82) * SCg * (1 - 0.10 * hgt);
+      const ry = rx * 0.13;
+      const sxC = w / 2 + swayX * 0.4 + 0.05 * SCg - st.ptx * 0.02 * SCg;   // light is up-left, shadow drifts right
+      const a = clamp(0.21 - 0.07 * hgt, 0.08, 0.3);
       ctx.save();
-      ctx.translate(CX, cyShadow);
+      ctx.translate(sxC, floorY);
       ctx.scale(rx, ry);
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
       g.addColorStop(0, 'rgba(64,46,40,' + a + ')');
-      g.addColorStop(0.55, 'rgba(64,46,40,' + (a * 0.42) + ')');
+      g.addColorStop(0.55 + 0.12 * hgt, 'rgba(64,46,40,' + (a * 0.42) + ')');
       g.addColorStop(1, 'rgba(64,46,40,0)');
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill();
       ctx.restore();
+      // contact shadow beneath the hooked handle: it travels as the umbrella turns
+      const hookX = HOOK_R * Math.cos(yaw);
+      const cxs = CX + hookX * SC + (sxC - CX) * 0.3;
       ctx.save();
-      ctx.translate(CX, cyShadow);
-      ctx.scale(Math.max(rx * 0.16, 10), Math.max(ry * 0.22, 3));
+      ctx.translate(cxs, floorY);
+      ctx.scale(Math.max(0.15 * SCg, 10) * (1 - 0.15 * hgt), Math.max(0.03 * SCg, 3) * (1 - 0.15 * hgt));
       const g2 = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g2.addColorStop(0, 'rgba(40,28,26,' + (a * 1.3) + ')');
+      g2.addColorStop(0, 'rgba(40,28,26,' + (a * 1.35) + ')');
       g2.addColorStop(1, 'rgba(40,28,26,0)');
       ctx.fillStyle = g2;
       ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill();
       ctx.restore();
+    }
+
+    // ----- rain (behind the umbrella; drops die on the canopy silhouette) -----
+    if (!reduce) {
+      const want = Math.round(clamp(w * h / 7000, 70, RMAX) * quality);
+      while (rainN < want) { respawnDrop(rainN, true); rainN++; }
+      if (rainN > want) rainN = want;
+      updateAndDrawRain(dt, true);
     }
 
     // ----- painter's algorithm: far to near -----
@@ -576,7 +867,11 @@
       }
     }
 
+    // ----- water on the canopy (in front) -----
+    if (!reduce) drawFrontEffects(dt);
+
     haloEl.style.setProperty('--halo', (0.82 + 0.2 * clamp(st.t, 0, 1) + 0.03 * st.hov).toFixed(3));
+    return dragging;
   }
 
   // ---- Hit testing: only the umbrella itself responds ----
@@ -595,78 +890,258 @@
     t = clamp(t, 0, 1);
     return Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
   }
-  function hitTest(px, py) {
+  function hitTest(px, py, tol) {
     for (let q = 0; q < hitCount; q++) if (inQuad(px, py, q * 8)) return true;
-    if (segDist(px, py, hitAxis[0], hitAxis[1], hitAxis[2], hitAxis[3]) < 20) return true;
+    if (segDist(px, py, hitAxis[0], hitAxis[1], hitAxis[2], hitAxis[3]) < tol) return true;
     for (let k = 0; k < 12; k++) {
-      if (segDist(px, py, hitHook[k * 2], hitHook[k * 2 + 1], hitHook[k * 2 + 2], hitHook[k * 2 + 3]) < 16) return true;
+      if (segDist(px, py, hitHook[k * 2], hitHook[k * 2 + 1], hitHook[k * 2 + 2], hitHook[k * 2 + 3]) < tol * 0.8) return true;
     }
     return false;
   }
 
-  // ---- Interaction ----
+  /* ================================================================== *
+   *  Sound (all synthesised with Web Audio; off until the user opts in) *
+   * ================================================================== */
+  let ac = null, master = null, noiseBuf = null, soundOn = false;
+  function ensureAudio() {
+    if (ac) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try { ac = new AC(); } catch (_) { return false; }
+    master = ac.createGain(); master.gain.value = 0; master.connect(ac.destination);
+    const len = Math.floor(ac.sampleRate * 3);
+    noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, mx = 0;
+    for (let i = 0; i < len; i++) {               // pink-ish noise
+      const wv = rnd() * 2 - 1;
+      b0 = 0.99765 * b0 + wv * 0.0990460; b1 = 0.96300 * b1 + wv * 0.2965164; b2 = 0.57000 * b2 + wv * 1.0526913;
+      d[i] = b0 + b1 + b2 + wv * 0.1848;
+      if (Math.abs(d[i]) > mx) mx = Math.abs(d[i]);
+    }
+    const fade = 4096;
+    for (let i = 0; i < len; i++) d[i] /= mx;
+    for (let i = 0; i < fade; i++) { const a = i / fade; d[i] = d[i] * a + d[len - fade + i] * (1 - a); }
+    // ambient rainfall: filtered noise loop
+    const src = ac.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 420;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6200;
+    const g = ac.createGain(); g.gain.value = 0.34;
+    src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(master);
+    src.start();
+    return true;
+  }
+  function setSound(on) {
+    if (on && !ensureAudio()) return;
+    soundOn = on;
+    if (ac) {
+      if (on) ac.resume();
+      master.gain.setTargetAtTime(on ? 0.9 : 0, ac.currentTime, on ? 0.25 : 0.08);
+    }
+    sndBtn.setAttribute('aria-pressed', String(on));
+    sndBtn.setAttribute('aria-label', on ? 'Turn sound off' : 'Turn sound on');
+    sndBtn.title = on ? 'Sound on (M)' : 'Sound off (M)';
+  }
+  function noiseNode() { const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true; return s; }
+  function whoosh(t0, f0, f1, dur, peak, q) {
+    const s = noiseNode(), bp = ac.createBiquadFilter(), g = ac.createGain();
+    bp.type = 'bandpass'; bp.Q.value = q;
+    bp.frequency.setValueAtTime(f0, t0); bp.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(peak, t0 + dur * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    s.connect(bp); bp.connect(g); g.connect(master);
+    s.start(t0, rnd() * 1.5); s.stop(t0 + dur + 0.05);
+  }
+  function tick(t0, freq, dur, peak, q) {
+    const s = noiseNode(), bp = ac.createBiquadFilter(), g = ac.createGain();
+    bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = q;
+    g.gain.setValueAtTime(peak, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    s.connect(bp); bp.connect(g); g.connect(master);
+    s.start(t0, rnd() * 1.5); s.stop(t0 + dur + 0.05);
+  }
+  function thump(t0, f0, f1, dur, peak) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    g.gain.setValueAtTime(peak, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.05);
+  }
+  function playSfx(opening) {
+    if (!soundOn || !ac) return;
+    const t0 = ac.currentTime + 0.01;
+    if (opening) {                                  // fabric whoosh, then the spring-loaded snap
+      whoosh(t0, 350, 2400, 0.42, 0.55, 0.8);
+      tick(t0 + 0.30, 2800, 0.06, 0.5, 1.2);
+      thump(t0 + 0.31, 170, 55, 0.16, 0.5);
+      tick(t0 + 0.34, 1500, 0.12, 0.18, 0.7);
+    } else {                                        // fabric folds, then the strap clicks shut
+      whoosh(t0, 2200, 300, 0.5, 0.45, 0.8);
+      thump(t0 + 0.52, 120, 70, 0.1, 0.25);
+      tick(t0 + 0.55, 3200, 0.035, 0.35, 2);
+      tick(t0 + 0.62, 2600, 0.03, 0.28, 2);
+    }
+  }
+  sndBtn.addEventListener('click', function () { setSound(!soundOn); });
+  document.addEventListener('visibilitychange', function () {
+    if (!ac) return;
+    if (document.hidden) ac.suspend(); else if (soundOn) ac.resume();
+  });
+
+  /* ================================================================== *
+   *  Interaction                                                        *
+   * ================================================================== */
+  function hintText() { return (fineHover ? 'Click' : 'Tap') + ' to ' + (isOpen ? 'close' : 'open'); }
+  function updateHint() {
+    if (hintMain.textContent === hintText()) return;
+    hintMain.classList.add('out');
+    setTimeout(function () {
+      hintMain.textContent = hintText();
+      hintMain.classList.remove('out');
+      hintMain.classList.add('pre');
+      void hintMain.offsetWidth;                      // restart the transition from above
+      hintMain.classList.remove('pre');
+    }, 260);
+  }
   function updateUI() {
     canvas.setAttribute('aria-pressed', String(isOpen));
-    canvas.setAttribute('aria-label', isOpen ? 'Umbrella, open. Activate to close it.' : 'Umbrella, closed. Activate to open it.');
-    const verb = fineHover ? 'Click' : 'Tap';
-    const next = verb + ' the umbrella to ' + (isOpen ? 'close' : 'open') + ' it';
-    hintEl.classList.add('swap');
-    setTimeout(function () { hintEl.textContent = next; hintEl.classList.remove('swap'); }, 200);
+    canvas.setAttribute('aria-label', 'Umbrella, ' + (isOpen ? 'open' : 'closed') +
+      '. Press Enter or Space to ' + (isOpen ? 'close' : 'open') + ' it. Use the left and right arrow keys to rotate it.');
+    updateHint();
   }
   function toggle() {
     isOpen = !isOpen;
     st.tT = isOpen ? 1 : 0;
+    if (free) { free = false; st.yT = st.yaw; }
     if (!reduce) st.yT = Math.min(st.yT + TAU, st.yaw + TAU * 2);
+    if (isOpen) startBurst(34, 0.14);                 // rainwater slides off as the canopy opens
+    playSfx(isOpen);
+    dirty = true;
     updateUI();
   }
   function local(e) {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   }
+  function rotateBy(d) { st.yaw += d; st.yT = st.yaw; st.yv = 0; }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const p = local(e);
+    if (!hitTest(p[0], p[1], e.pointerType === 'touch' ? 28 : 20)) return;
+    pressed = true; dirty = true;
+    drag = { id: e.pointerId, x0: p[0], y0: p[1], lastX: p[0], moved: false, samples: [] };
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
   canvas.addEventListener('pointermove', function (e) {
+    if (drag && e.pointerId === drag.id) {
+      const p = local(e);
+      if (!drag.moved && Math.hypot(p[0] - drag.x0, p[1] - drag.y0) > 6) {
+        drag.moved = true; free = false; st.yv = 0; st.yT = st.yaw;
+        st.ptxT = 0; usedDrag = true; hintEl.classList.add('used');
+        canvas.style.cursor = 'grabbing';
+      }
+      if (drag.moved) {
+        rotateBy(-(p[0] - drag.lastX) * 3.2 / SC);
+        const now = performance.now();
+        drag.samples.push([now, p[0]]);
+        while (drag.samples.length > 2 && now - drag.samples[0][0] > 120) drag.samples.shift();
+        dirty = true;
+      }
+      drag.lastX = p[0];
+      return;
+    }
     if (e.pointerType === 'touch') return;
     const p = local(e);
     st.ptxT = (p[0] / w - 0.5) * 2;
     st.ptyT = (p[1] / h - 0.5) * 2;
-    hovering = hitTest(p[0], p[1]);
-    canvas.style.cursor = hovering ? 'pointer' : 'default';
+    const hv = hitTest(p[0], p[1], 20);
+    if (hv !== hovering) { hovering = hv; dirty = true; }
+    canvas.style.cursor = hv ? 'grab' : 'default';
+    dirty = true;
   });
+  function endDrag(e) {
+    pressed = false; dirty = true;
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    const d = drag; drag = null;
+    try { canvas.releasePointerCapture(d.id); } catch (_) {}
+    if (d.moved) {
+      suppressClick = true;
+      setTimeout(function () { suppressClick = false; }, 80);
+      const s = d.samples;
+      if (!reduce && s.length >= 2) {
+        const dt = (s[s.length - 1][0] - s[0][0]) / 1000;
+        if (dt > 0.01) {
+          const v = clamp(-(s[s.length - 1][1] - s[0][1]) / dt * 3.2 / SC, -12, 12);
+          if (Math.abs(v) > 0.4) { free = true; st.yv = v; }
+        }
+      }
+      if (!free) { st.yT = st.yaw; st.yv = 0; }
+      canvas.style.cursor = hovering ? 'grab' : 'default';
+    }
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('pointerleave', function () {
-    hovering = false; st.ptxT = 0; st.ptyT = 0; canvas.style.cursor = 'default';
+    if (drag) return;
+    hovering = false; st.ptxT = 0; st.ptyT = 0; canvas.style.cursor = 'default'; dirty = true;
   });
-  canvas.addEventListener('pointerdown', function (e) {
-    const p = local(e);
-    if (hitTest(p[0], p[1])) pressed = true;
-  });
-  const release = function () { pressed = false; };
-  window.addEventListener('pointerup', release);
-  window.addEventListener('pointercancel', release);
   canvas.addEventListener('click', function (e) {
-    if (e.detail === 0) return;                    // keyboard path handled below
+    if (e.detail === 0) return;                       // keyboard path handled below
+    if (suppressClick) { suppressClick = false; return; }
     const p = local(e);
-    if (hitTest(p[0], p[1])) toggle();
+    if (hitTest(p[0], p[1], e.pointerType === 'touch' ? 28 : 20)) toggle();
   });
   canvas.addEventListener('keydown', function (e) {
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      free = false;
+      st.yT = clamp(st.yT + (e.key === 'ArrowLeft' ? -0.45 : 0.45), st.yaw - TAU, st.yaw + TAU);
+      usedDrag = true; hintEl.classList.add('used'); dirty = true;
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) setSound(!soundOn);
   });
   canvas.addEventListener('focus', function () {
     try { kbFocus = canvas.matches(':focus-visible'); } catch (_) { kbFocus = false; }
-    hintEl.classList.toggle('focus', kbFocus);
+    hintEl.classList.toggle('focus', kbFocus); dirty = true;
   });
-  canvas.addEventListener('blur', function () { kbFocus = false; hintEl.classList.remove('focus'); });
+  canvas.addEventListener('blur', function () { kbFocus = false; hintEl.classList.remove('focus'); dirty = true; });
 
-  // ---- Main loop ----
-  let last = performance.now();
+  /* ================================================================== *
+   *  Main loop                                                          *
+   * ================================================================== */
+  let last = performance.now(), accum = 0, nfr = 0;
   function frame(now) {
-    let dt = Math.min(0.05, (now - last) / 1000);
+    const raw = (now - last) / 1000;
+    const dt = Math.min(0.05, raw);
     last = now;
     let rem = dt;
     while (rem > 0) { const d = Math.min(rem, 1 / 120); stepPhysics(d); rem -= d; }
     stepSoft(dt);
-    render(now / 1000);
+    scheduleDroplets(dt);
+
+    // adaptive quality: lower resolution / rain density if frames run long
+    if (!reduce && raw < 0.2) {
+      accum += raw; nfr++;
+      if (nfr >= 120) {
+        if (accum / nfr > 0.024 && dprCap > 1) { dprCap = Math.max(1, dprCap - 0.5); quality = Math.max(0.5, quality - 0.25); resize(); }
+        accum = 0; nfr = 0;
+      }
+    }
+
+    const moving = Math.abs(st.tv) > 1e-3 || Math.abs(st.t - st.tT) > 1e-3 || Math.abs(st.f - st.t) > 1e-3 ||
+                   Math.abs(st.yv) > 1e-3 || Math.abs(st.yaw - st.yT) > 1e-3 || free ||
+                   Math.abs(st.hov - ((hovering || kbFocus) ? 1 : 0)) > 0.002 || Math.abs(st.press - (pressed ? 1 : 0)) > 0.002 ||
+                   Math.abs(st.ptx - st.ptxT) > 0.002 || Math.abs(st.pty - st.ptyT) > 0.002;
+    if (!reduce || moving || dirty) { render(now / 1000, dt); dirty = false; }
     requestAnimationFrame(frame);
   }
-  hintEl.textContent = (fineHover ? 'Click' : 'Tap') + ' the umbrella to close it';
+  hintMain.textContent = hintText();
+  hintMain.classList.add('pre'); void hintMain.offsetWidth; hintMain.classList.remove('pre');
+  startBurst(12, 0.6);                                // a few drops are already running down the canopy
   requestAnimationFrame(frame);
 })();
 </script>
