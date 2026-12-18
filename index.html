@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+<title>Umbrella — An Interactive 3D Umbrella</title>
+<meta name="description" content="A beautiful, interactive 3D umbrella. Click or tap it to watch the ribs and canopy fold closed, then open again with a smooth 360° spin.">
+<link rel="canonical" href="https://githubbest729.github.io/umbrella/">
+<meta name="theme-color" content="#f1ece4">
+<meta name="color-scheme" content="light">
+
+<!-- Favicon (relative path so it works under /umbrella/) -->
+<link rel="icon" type="image/png" sizes="256x256" href="favicon.png">
+<link rel="apple-touch-icon" href="favicon.png">
+
+<!-- Open Graph -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Umbrella">
+<meta property="og:title" content="Umbrella — An Interactive 3D Umbrella">
+<meta property="og:description" content="Click the umbrella to close it, click again to open it. Smooth ribs, flowing canopy, and a 360° spin.">
+<meta property="og:url" content="https://githubbest729.github.io/umbrella/">
+<meta property="og:image" content="https://githubbest729.github.io/umbrella/og-image.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A large red and cream 3D umbrella, fully open, centered on a clean minimalist background.">
+
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Umbrella — An Interactive 3D Umbrella">
+<meta name="twitter:description" content="Click the umbrella to close it, click again to open it. Smooth ribs, flowing canopy, and a 360° spin.">
+<meta name="twitter:image" content="https://githubbest729.github.io/umbrella/og-image.png">
+<meta name="twitter:image:alt" content="A large red and cream 3D umbrella, fully open, centered on a clean minimalist background.">
+
+<style>
+  :root {
+    --bg1: #fcfaf6;
+    --bg2: #f1ece4;
+    --bg3: #e3dccf;
+    --ink: #8a8276;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 40%, var(--bg1) 0%, var(--bg2) 55%, var(--bg3) 100%);
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* very fine paper grain for a tactile, premium backdrop */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: .06;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .stage {
+    position: fixed;
+    inset: 0;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .halo {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: min(88vmin, 900px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    transform: translate(-50%, -50%) scale(var(--halo, 1));
+    background: radial-gradient(closest-side, rgba(255,255,255,.96) 0%, rgba(255,255,255,.55) 48%, rgba(255,255,255,0) 100%);
+    pointer-events: none;
+    will-change: transform;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: manipulation;
+    outline: none;
+  }
+  .hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 30px);
+    text-align: center;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--ink);
+    opacity: .8;
+    transition: opacity .25s ease;
+    pointer-events: none;
+  }
+  .hint.swap { opacity: 0; }
+  .hint.focus { color: #b32035; }
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    margin: -1px; padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  noscript p {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: 24px;
+  }
+</style>
+</head>
+<body>
+<main class="stage">
+  <h1 class="sr-only">Interactive 3D umbrella</h1>
+  <div class="halo" aria-hidden="true"></div>
+  <canvas id="umbrella" role="button" tabindex="0" aria-pressed="true"
+          aria-label="Umbrella, open. Activate to close it."></canvas>
+  <p class="hint" id="hint" aria-live="polite">Click the umbrella to close it</p>
+  <noscript><p>Please enable JavaScript to see the interactive umbrella.</p></noscript>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   *  A small software 3D renderer: the umbrella is a real mesh that is  *
+   *  rotated, lit and painted every frame, so the canopy, ribs and      *
+   *  folds respond naturally while opening, closing and spinning.       *
+   * ------------------------------------------------------------------ */
+
+  const canvas = document.getElementById('umbrella');
+  const ctx = canvas.getContext('2d');
+  const hintEl = document.getElementById('hint');
+  const haloEl = document.querySelector('.halo');
+  const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const fineHover = !!(window.matchMedia && window.matchMedia('(hover: hover)').matches);
+
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+  // ---- Geometry constants (world units; ribs are 0.92 long) ----
+  const N = 8;          // canopy panels / ribs
+  const S = 24;         // rows along a rib
+  const U = 6;          // columns across a panel
+  const L = 0.92;       // rib length
+  const YC = -0.578;    // vertical centre of the whole umbrella (keeps it centred)
+  const D = 5.5;        // camera distance (mild perspective)
+  const SHAFT_BOTTOM = -1.12;
+  const HOOK_R = 0.13;
+  const IA = 9;         // row where stretchers attach to the ribs
+
+  const NV = N * (S + 1) * (U + 1);
+  const gx = new Float64Array(NV), gy = new Float64Array(NV), gz = new Float64Array(NV);
+  const vx = new Float64Array(NV), vy = new Float64Array(NV), vz = new Float64Array(NV);
+  const sx = new Float64Array(NV), sy = new Float64Array(NV);
+  const nx = new Float64Array(NV), ny = new Float64Array(NV), nz = new Float64Array(NV);
+  const pr = new Float64Array(S + 1), py = new Float64Array(S + 1);
+  const qInner = new Uint8Array(N * S * U);
+  const idx = (p, i, j) => (p * (S + 1) + i) * (U + 1) + j;
+
+  // Rib centre-line: arc whose bend depends on openness t (0 closed .. 1 open)
+  function profile(t, outR, outY) {
+    const g0 = 0.05 + t * 1.30, g1 = 0.05 + t * 0.52;
+    let r = 0, y = 0;
+    outR[0] = 0; outY[0] = 0;
+    for (let i = 0; i < S; i++) {
+      const g = g0 + (g1 - g0) * ((i + 0.5) / S);
+      r += L * Math.sin(g) / S;
+      y -= L * Math.cos(g) / S;
+      outR[i + 1] = r; outY[i + 1] = y;
+    }
+  }
+  // Stretcher length is fixed by the fully-open pose, so the runner slides naturally
+  const tmpR = new Float64Array(S + 1), tmpY = new Float64Array(S + 1);
+  profile(1, tmpR, tmpY);
+  const STRETCH = tmpR[IA] * 1.16;
+
+  // ---- Palette ----
+  const PANEL = [[198, 33, 58], [246, 235, 214]];   // crimson / cream
+  const STRAP = [30, 38, 62];
+  const STEEL = ['#272a31', '#59606d', '#c9d0db'];
+  const RIBMETAL = ['#3b4049', '#79818f', '#d7dde7'];
+  const BRASS = ['#8a6420', '#c9a24a', '#fff0bd'];
+  const WOOD = ['#4a2b1a', '#8a5533', '#d19a6a'];
+
+  // Light lives in camera space, so the umbrella turns beneath a fixed light
+  let LX = -0.5, LY = 0.72, LZ = -0.48;
+  { const l = Math.hypot(LX, LY, LZ); LX /= l; LY /= l; LZ /= l; }
+  let HX = LX, HY = LY, HZ = LZ - 1;               // half vector (view dir = (0,0,-1))
+  { const l = Math.hypot(HX, HY, HZ); HX /= l; HY /= l; HZ /= l; }
+
+  // ---- State ----
+  let isOpen = true;
+  const st = {
+    t: 1, tv: 0, tT: 1,      // openness spring
+    f: 1, fv: 0,             // fabric tension (lags the ribs)
+    yaw: 0, yv: 0, yT: 0,    // spin spring
+    hov: 0, press: 0,
+    ptx: 0, pty: 0, ptxT: 0, ptyT: 0
+  };
+  let hovering = false, pressed = false, kbFocus = false;
+
+  // ---- Canvas sizing ----
+  let w = 1, h = 1, dpr = 1;
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const r = canvas.getBoundingClientRect();
+    w = Math.max(1, r.width); h = Math.max(1, r.height);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
+  resize();
+
+  // ---- Physics (springs give natural, interruptible motion) ----
+  function stepPhysics(dt) {
+    const speed = reduce ? 3 : 1;
+    let k = (isOpen ? 34 : 22) * speed;
+    const zeta = isOpen ? 0.72 : 1.0;           // slight snap when opening, none when closing
+    const c = 2 * zeta * Math.sqrt(k);
+    st.tv += (-k * (st.t - st.tT) - c * st.tv) * dt;
+    st.t += st.tv * dt;
+    if (st.t < 0) { st.t = 0; if (st.tv < 0) st.tv = 0; }
+
+    const wf = 5.5 * Math.sqrt(speed);
+    st.fv += (-wf * wf * (st.f - st.t) - 2 * wf * st.fv) * dt;
+    st.f += st.fv * dt;
+    st.f = clamp(st.f, 0, 1.1);
+
+    const wy = 4.2 * Math.sqrt(speed);
+    st.yv += (-wy * wy * (st.yaw - st.yT) - 2 * wy * st.yv) * dt;
+    st.yaw += st.yv * dt;
+
+    if (Math.abs(st.yv) < 1e-3 && Math.abs(st.yaw - st.yT) < 1e-3) {
+      const n = Math.floor(st.yaw / TAU);
+      if (n !== 0) { st.yaw -= n * TAU; st.yT -= n * TAU; }
+    }
+  }
+  function stepSoft(dt) {
+    const a = 1 - Math.exp(-dt * 8);
+    st.hov += (((hovering || kbFocus) ? 1 : 0) - st.hov) * a;
+    st.press += ((pressed ? 1 : 0) - st.press) * (1 - Math.exp(-dt * 16));
+    const b = 1 - Math.exp(-dt * 5);
+    st.ptx += (st.ptxT - st.ptx) * b;
+    st.pty += (st.ptyT - st.pty) * b;
+  }
+
+  // ---- Render pools ----
+  const items = [];
+  let ni = 0;
+  function newItem() { let it = items[ni]; if (!it) { it = {}; items[ni] = it; } ni++; return it; }
+  const hitQuads = new Float32Array(N * S * U * 8);
+  let hitCount = 0;
+  const hitAxis = [0, 0, 0, 0];
+  const hitHook = new Float32Array(14 * 2);
+
+  // ---- Camera scratch ----
+  let CY = 1, SY = 0, CP = 1, SP = 0, SC = 1, CX = 0, CYS = 0;
+  let oX = 0, oY = 0, oZ = 0, oK = 1;
+  function proj(x, y, z) {
+    const yy = y - YC;
+    const x1 = x * CY + z * SY;
+    const z1 = -x * SY + z * CY;
+    const y2 = yy * CP + z1 * SP;
+    const z2 = -yy * SP + z1 * CP;
+    const k = D / (D + z2);
+    oX = CX + x1 * SC * k; oY = CYS - y2 * SC * k; oZ = z2; oK = k;
+  }
+
+  function addTube(ax, ay, az, bx, by, bz, ww, pal, zBias) {
+    proj(ax, ay, az); const x0 = oX, y0 = oY, z0 = oZ, k0 = oK;
+    proj(bx, by, bz);
+    const it = newItem();
+    it.k = 1; it.x0 = x0; it.y0 = y0; it.x1 = oX; it.y1 = oY;
+    it.w = ww * SC * (k0 + oK) * 0.5; it.pal = pal;
+    it.z = (z0 + oZ) * 0.5 + (zBias || 0);
+  }
+  function addDot(x, y, z, r, c1, c2, zBias) {
+    proj(x, y, z);
+    const it = newItem();
+    it.k = 2; it.x0 = oX; it.y0 = oY; it.r = r * SC * oK; it.c1 = c1; it.c2 = c2; it.z = oZ + (zBias || 0);
+  }
+  function addLine(x0, y0, z0, x1, y1, z1, lw, col, zBias) {
+    const it = newItem();
+    it.k = 3; it.x0 = x0; it.y0 = y0; it.x1 = x1; it.y1 = y1; it.w = lw; it.c1 = col; it.z = (z0 + z1) * 0.5 + zBias;
+  }
+
+  function shade(n_x, n_y, n_z, inner, base, row, hov) {
+    const dl = n_x * LX + n_y * LY + n_z * LZ;
+    const half = dl * 0.5 + 0.5;
+    let k = 0.34 + 0.80 * half * half;
+    k *= 1.04 - 0.10 * (row / S);
+    let spec = 0;
+    if (inner) {
+      k *= 0.58;
+    } else {
+      const hh = n_x * HX + n_y * HY + n_z * HZ;
+      if (hh > 0) spec = Math.pow(hh, 36) * (0.26 + 0.30 * hov);
+    }
+    const r = base[0] * k + 255 * spec, g = base[1] * k + 255 * spec, b = base[2] * k + 255 * spec;
+    return 'rgb(' + (r > 255 ? 255 : r | 0) + ',' + (g > 255 ? 255 : g | 0) + ',' + (b > 255 ? 255 : b | 0) + ')';
+  }
+
+  function render(time) {
+    const t = st.t, f = st.f;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // ----- layout: umbrella is always centred, with generous empty space -----
+    const base = Math.min(w * 0.84 / 1.55, h * 0.64 / 1.39);
+    const boost = Math.min(1.15, (h * 0.72 / 1.39) / base);
+    SC = base * (1 + (boost - 1) * clamp(1 - t, 0, 1)) * (1 + 0.035 * st.hov) * (1 - 0.02 * st.press);
+    const bob = reduce ? 0 : Math.sin(time * 1.15) * 5;
+    CX = w / 2;
+    CYS = h / 2 - st.hov * 6 + bob;
+
+    const yaw = st.yaw + (reduce ? 0 : 0.05 * Math.sin(time * 0.55)) + st.ptx * 0.35;
+    const pitch = clamp(-0.12 - st.pty * 0.14, -0.26, 0.05);
+    CY = Math.cos(yaw); SY = Math.sin(yaw);
+    CP = Math.cos(pitch); SP = Math.sin(pitch);
+
+    // ----- mesh -----
+    profile(t, pr, py);
+    const lo = smooth(0, 1, clamp(1 - f, 0, 1));    // 1 = furled, 0 = taut
+    const tau = clamp(f, 0, 1);
+    const strapA = clamp((0.55 - f) / 0.5, 0, 1);
+
+    for (let p = 0; p < N; p++) {
+      const a0 = p * TAU / N, a1 = (p + 1) * TAU / N;
+      for (let i = 0; i <= S; i++) {
+        const s = i / S;
+        const tw = lo * 1.1 * s;
+        const R = pr[i], Y = py[i];
+        const fa = a0 + tw, fb = a1 + tw;
+        const ax = R * Math.cos(fa), az = R * Math.sin(fa);
+        const bx = R * Math.cos(fb), bz = R * Math.sin(fb);
+        const fm = (fa + fb) * 0.5, ox = Math.cos(fm), oz = Math.sin(fm);
+        const bump = smooth(0, 0.3, s) * (1 - 0.8 * smooth(0.72, 1, s)) *
+                     (1 - 0.4 * Math.exp(-Math.pow((s - 0.656) / 0.045, 2)));
+        const off = lo * 0.115 * L * bump + tau * 0.022 * L * smooth(0.1, 0.35, s);
+        const hem = tau * 0.04 * L * smooth(0.82, 1, s);
+        for (let j = 0; j <= U; j++) {
+          const u = j / U, su = Math.sin(Math.PI * u), k = idx(p, i, j);
+          gx[k] = ax + (bx - ax) * u + ox * off * su;
+          gy[k] = Y + hem * su;
+          gz[k] = az + (bz - az) * u + oz * off * su;
+        }
+      }
+    }
+    for (let k = 0; k < NV; k++) {
+      const yy = gy[k] - YC, x = gx[k], z = gz[k];
+      const x1 = x * CY + z * SY, z1 = -x * SY + z * CY;
+      const y2 = yy * CP + z1 * SP, z2 = -yy * SP + z1 * CP;
+      vx[k] = x1; vy[k] = y2; vz[k] = z2;
+      const kk = D / (D + z2);
+      sx[k] = CX + x1 * SC * kk; sy[k] = CYS - y2 * SC * kk;
+    }
+    // smooth per-vertex normals (creased between panels, smooth within each)
+    for (let p = 0; p < N; p++) for (let i = 0; i <= S; i++) for (let j = 0; j <= U; j++) {
+      const k = idx(p, i, j);
+      const i0 = i > 0 ? i - 1 : i, i1 = i < S ? i + 1 : i, j0 = j > 0 ? j - 1 : j, j1 = j < U ? j + 1 : j;
+      const A = idx(p, i1, j), B = idx(p, i0, j), C = idx(p, i, j1), Dd = idx(p, i, j0);
+      const esx = vx[A] - vx[B], esy = vy[A] - vy[B], esz = vz[A] - vz[B];
+      const eux = vx[C] - vx[Dd], euy = vy[C] - vy[Dd], euz = vz[C] - vz[Dd];
+      const a = euy * esz - euz * esy, b = euz * esx - eux * esz, c = eux * esy - euy * esx;
+      const len = Math.sqrt(a * a + b * b + c * c);
+      if (len > 1e-10) { nx[k] = a / len; ny[k] = b / len; nz[k] = c / len; } else { nx[k] = ny[k] = nz[k] = 0; }
+    }
+
+    ni = 0; hitCount = 0;
+
+    // ----- fabric quads -----
+    for (let p = 0; p < N; p++) {
+      const pc = PANEL[p & 1];
+      for (let i = 0; i < S; i++) {
+        let col0 = pc;
+        if (i === 15 && strapA > 0) {
+          col0 = [pc[0] + (STRAP[0] - pc[0]) * strapA, pc[1] + (STRAP[1] - pc[1]) * strapA, pc[2] + (STRAP[2] - pc[2]) * strapA];
+        }
+        for (let j = 0; j < U; j++) {
+          const a = idx(p, i, j), b = idx(p, i, j + 1), c = idx(p, i + 1, j + 1), d = idx(p, i + 1, j);
+          let qx = nx[a] + nx[b] + nx[c] + nx[d], qy = ny[a] + ny[b] + ny[c] + ny[d], qz = nz[a] + nz[b] + nz[c] + nz[d];
+          let ql = Math.sqrt(qx * qx + qy * qy + qz * qz);
+          if (ql < 1e-9) { qx = 0; qy = 1; qz = -0.2; ql = Math.sqrt(1.04); }
+          qx /= ql; qy /= ql; qz /= ql;
+          let inner = 0;
+          if (qz > 0) { qx = -qx; qy = -qy; qz = -qz; inner = 1; }
+          qInner[(p * S + i) * U + j] = inner;
+          const it = newItem();
+          it.k = 0;
+          it.x0 = sx[a]; it.y0 = sy[a]; it.x1 = sx[b]; it.y1 = sy[b];
+          it.x2 = sx[c]; it.y2 = sy[c]; it.x3 = sx[d]; it.y3 = sy[d];
+          it.z = (vz[a] + vz[b] + vz[c] + vz[d]) * 0.25;
+          const sh = 0.93 + 0.07 * Math.sin(Math.PI * (j + 0.5) / U);
+          it.c1 = shade(qx, qy, qz, inner, [col0[0] * sh, col0[1] * sh, col0[2] * sh], i, st.hov);
+          const o = hitCount * 8;
+          hitQuads[o] = it.x0; hitQuads[o + 1] = it.y0; hitQuads[o + 2] = it.x1; hitQuads[o + 3] = it.y1;
+          hitQuads[o + 4] = it.x2; hitQuads[o + 5] = it.y2; hitQuads[o + 6] = it.x3; hitQuads[o + 7] = it.y3;
+          hitCount++;
+        }
+      }
+    }
+
+    // ----- seams (stitched ridges outside, metal ribs inside), hem line, rib tips -----
+    for (let p = 0; p < N; p++) {
+      for (let i = 0; i < S; i++) {
+        const a = idx(p, i, 0), b = idx(p, i + 1, 0);
+        const inner = qInner[(p * S + i) * U];
+        const it = newItem();
+        it.z = (vz[a] + vz[b]) * 0.5 - 0.012;
+        if (inner) {
+          const x0 = sx[a], y0 = sy[a], x1 = sx[b], y1 = sy[b];
+          const kk = D / (D + it.z);
+          it.k = 1; it.x0 = x0; it.y0 = y0; it.x1 = x1; it.y1 = y1; it.w = 0.012 * SC * kk; it.pal = RIBMETAL;
+        } else {
+          it.k = 3; it.x0 = sx[a]; it.y0 = sy[a]; it.x1 = sx[b]; it.y1 = sy[b]; it.w = 0.9; it.c1 = 'rgba(45,18,22,0.26)';
+        }
+      }
+      for (let j = 0; j < U; j++) {
+        const a = idx(p, S, j), b = idx(p, S, j + 1);
+        addLine(sx[a], sy[a], vz[a], sx[b], sy[b], vz[b], 1.1, 'rgba(70,20,28,0.34)', -0.012);
+      }
+      const e = idx(p, S, 0);
+      const it = newItem();
+      it.k = 2; it.x0 = sx[e]; it.y0 = sy[e];
+      it.r = 0.0125 * SC * (D / (D + vz[e])); it.c1 = '#b8903a'; it.c2 = '#fff1c4'; it.z = vz[e] - 0.03;
+    }
+
+    // ----- interior mechanism: stretchers and runner -----
+    {
+      const s = IA / S, tw = lo * 1.1 * s;
+      const ra = pr[IA], ya = py[IA];
+      const yr = ya - Math.sqrt(Math.max(STRETCH * STRETCH - ra * ra, 0.0004));
+      for (let p = 0; p < N; p++) {
+        const ph = p * TAU / N + tw;
+        addTube(0, yr, 0, ra * Math.cos(ph), ya, ra * Math.sin(ph), 0.010, RIBMETAL, 0);
+      }
+      addTube(0, yr - 0.02, 0, 0, yr + 0.05, 0, 0.030, STEEL, 0.05);
+    }
+
+    // ----- shaft, collar, handle -----
+    addTube(0, -0.02, 0, 0, -0.50, 0, 0.018, STEEL, 0.05);
+    addTube(0, -0.50, 0, 0, -0.95, 0, 0.018, STEEL, 0.05);
+    addTube(0, -0.95, 0, 0, -0.985, 0, 0.032, BRASS, 0.05);
+    addTube(0, -0.985, 0, 0, SHAFT_BOTTOM, 0, 0.038, WOOD, 0.05);
+    {
+      const hk = newItem();
+      hk.k = 4; hk.pal = WOOD; hk.pts = hk.pts || new Float32Array(26);
+      proj(0, SHAFT_BOTTOM, 0); hk.pts[0] = hitHook[0] = oX; hk.pts[1] = hitHook[1] = oY;
+      let zs = oZ, wk = oK;
+      for (let k = 1; k <= 12; k++) {
+        const ph = Math.PI * k / 12;
+        const x = HOOK_R - HOOK_R * Math.cos(ph), y = SHAFT_BOTTOM - HOOK_R * Math.sin(ph);
+        proj(x, y, 0);
+        hk.pts[k * 2] = hitHook[k * 2] = oX; hk.pts[k * 2 + 1] = hitHook[k * 2 + 1] = oY;
+        zs += oZ; wk += oK;
+      }
+      hk.w = 0.038 * SC * (wk / 13); hk.z = zs / 13 + 0.05;
+    }
+    // ferrule, ball tip and top cap
+    addTube(0, 0.005, 0, 0, 0.088, 0, 0.016, BRASS, -0.03);
+    addDot(0, 0.100, 0, 0.0165, '#c9a24a', '#fff3c8', -0.04);
+    addDot(0, 0.0, 0, 0.034, '#2c2f37', '#8a91a0', -0.03);
+
+    // ----- strap snap -----
+    if (strapA > 0.55) {
+      const a = idx(0, 15, 3), b = idx(0, 16, 3);
+      const it = newItem();
+      it.k = 2; it.x0 = (sx[a] + sx[b]) * 0.5; it.y0 = (sy[a] + sy[b]) * 0.5;
+      it.r = 0.016 * SC; it.c1 = '#b8903a'; it.c2 = '#fff1c4';
+      it.z = Math.min(vz[a], vz[b]) - 0.03;
+      if (qInner[(0 * S + 15) * U + 3]) ni--;
+    }
+
+    // hit-test helpers (screen space)
+    proj(0, 0.11, 0); hitAxis[0] = oX; hitAxis[1] = oY;
+    proj(0, SHAFT_BOTTOM, 0); hitAxis[2] = oX; hitAxis[3] = oY;
+
+    // ----- ground shadow (soft, reacts to canopy size and hover) -----
+    {
+      const rim = pr[S];
+      const rx = (0.08 + rim * 0.82) * SC, ry = rx * 0.13;
+      const cyShadow = h / 2 + 0.80 * SC;
+      const lift = reduce ? 0 : (bob + 5) / 10;
+      const a = (0.20 - 0.05 * st.hov) * (1 - 0.18 * lift);
+      ctx.save();
+      ctx.translate(CX, cyShadow);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, 'rgba(64,46,40,' + a + ')');
+      g.addColorStop(0.55, 'rgba(64,46,40,' + (a * 0.42) + ')');
+      g.addColorStop(1, 'rgba(64,46,40,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.translate(CX, cyShadow);
+      ctx.scale(Math.max(rx * 0.16, 10), Math.max(ry * 0.22, 3));
+      const g2 = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g2.addColorStop(0, 'rgba(40,28,26,' + (a * 1.3) + ')');
+      g2.addColorStop(1, 'rgba(40,28,26,0)');
+      ctx.fillStyle = g2;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+
+    // ----- painter's algorithm: far to near -----
+    const order = items.slice(0, ni).sort((m, n) => n.z - m.z);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (let q = 0; q < order.length; q++) {
+      const it = order[q];
+      switch (it.k) {
+        case 0:
+          ctx.beginPath();
+          ctx.moveTo(it.x0, it.y0); ctx.lineTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.lineTo(it.x3, it.y3);
+          ctx.closePath();
+          ctx.fillStyle = it.c1; ctx.strokeStyle = it.c1; ctx.lineWidth = 0.9;
+          ctx.fill(); ctx.stroke();
+          break;
+        case 1: {
+          const ww = Math.max(it.w, 1);
+          ctx.strokeStyle = it.pal[0]; ctx.lineWidth = ww;
+          ctx.beginPath(); ctx.moveTo(it.x0, it.y0); ctx.lineTo(it.x1, it.y1); ctx.stroke();
+          ctx.strokeStyle = it.pal[1]; ctx.lineWidth = Math.max(ww * 0.66, 0.6);
+          ctx.beginPath(); ctx.moveTo(it.x0 - ww * 0.07, it.y0 - ww * 0.05); ctx.lineTo(it.x1 - ww * 0.07, it.y1 - ww * 0.05); ctx.stroke();
+          ctx.strokeStyle = it.pal[2]; ctx.lineWidth = Math.max(ww * 0.22, 0.5);
+          ctx.beginPath(); ctx.moveTo(it.x0 - ww * 0.16, it.y0 - ww * 0.10); ctx.lineTo(it.x1 - ww * 0.16, it.y1 - ww * 0.10); ctx.stroke();
+          break;
+        }
+        case 2:
+          ctx.fillStyle = it.c1;
+          ctx.beginPath(); ctx.arc(it.x0, it.y0, Math.max(it.r, 0.8), 0, TAU); ctx.fill();
+          ctx.globalAlpha = 0.85; ctx.fillStyle = it.c2;
+          ctx.beginPath(); ctx.arc(it.x0 - it.r * 0.28, it.y0 - it.r * 0.3, Math.max(it.r * 0.45, 0.4), 0, TAU); ctx.fill();
+          ctx.globalAlpha = 1;
+          break;
+        case 4: {
+          const ww = Math.max(it.w, 1), P = it.pts;
+          const layers = [[it.pal[0], 1, 0, 0], [it.pal[1], 0.66, -0.07, -0.05], [it.pal[2], 0.22, -0.16, -0.10]];
+          for (let m = 0; m < 3; m++) {
+            ctx.strokeStyle = layers[m][0]; ctx.lineWidth = Math.max(ww * layers[m][1], 0.5);
+            const ox = ww * layers[m][2], oy = ww * layers[m][3];
+            ctx.beginPath(); ctx.moveTo(P[0] + ox, P[1] + oy);
+            for (let k = 1; k <= 12; k++) ctx.lineTo(P[k * 2] + ox, P[k * 2 + 1] + oy);
+            ctx.stroke();
+          }
+          break;
+        }
+        case 3:
+          ctx.strokeStyle = it.c1; ctx.lineWidth = it.w;
+          ctx.beginPath(); ctx.moveTo(it.x0, it.y0); ctx.lineTo(it.x1, it.y1); ctx.stroke();
+          break;
+      }
+    }
+
+    haloEl.style.setProperty('--halo', (0.82 + 0.2 * clamp(st.t, 0, 1) + 0.03 * st.hov).toFixed(3));
+  }
+
+  // ---- Hit testing: only the umbrella itself responds ----
+  function inQuad(px, py, o) {
+    let inside = false;
+    for (let a = 0, b = 3; a < 4; b = a++) {
+      const xa = hitQuads[o + a * 2], ya = hitQuads[o + a * 2 + 1];
+      const xb = hitQuads[o + b * 2], yb = hitQuads[o + b * 2 + 1];
+      if (((ya > py) !== (yb > py)) && (px < (xb - xa) * (py - ya) / (yb - ya) + xa)) inside = !inside;
+    }
+    return inside;
+  }
+  function segDist(px, py, x0, y0, x1, y1) {
+    const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
+    let t = l2 ? ((px - x0) * dx + (py - y0) * dy) / l2 : 0;
+    t = clamp(t, 0, 1);
+    return Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
+  }
+  function hitTest(px, py) {
+    for (let q = 0; q < hitCount; q++) if (inQuad(px, py, q * 8)) return true;
+    if (segDist(px, py, hitAxis[0], hitAxis[1], hitAxis[2], hitAxis[3]) < 20) return true;
+    for (let k = 0; k < 12; k++) {
+      if (segDist(px, py, hitHook[k * 2], hitHook[k * 2 + 1], hitHook[k * 2 + 2], hitHook[k * 2 + 3]) < 16) return true;
+    }
+    return false;
+  }
+
+  // ---- Interaction ----
+  function updateUI() {
+    canvas.setAttribute('aria-pressed', String(isOpen));
+    canvas.setAttribute('aria-label', isOpen ? 'Umbrella, open. Activate to close it.' : 'Umbrella, closed. Activate to open it.');
+    const verb = fineHover ? 'Click' : 'Tap';
+    const next = verb + ' the umbrella to ' + (isOpen ? 'close' : 'open') + ' it';
+    hintEl.classList.add('swap');
+    setTimeout(function () { hintEl.textContent = next; hintEl.classList.remove('swap'); }, 200);
+  }
+  function toggle() {
+    isOpen = !isOpen;
+    st.tT = isOpen ? 1 : 0;
+    if (!reduce) st.yT = Math.min(st.yT + TAU, st.yaw + TAU * 2);
+    updateUI();
+  }
+  function local(e) {
+    const r = canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+  canvas.addEventListener('pointermove', function (e) {
+    if (e.pointerType === 'touch') return;
+    const p = local(e);
+    st.ptxT = (p[0] / w - 0.5) * 2;
+    st.ptyT = (p[1] / h - 0.5) * 2;
+    hovering = hitTest(p[0], p[1]);
+    canvas.style.cursor = hovering ? 'pointer' : 'default';
+  });
+  canvas.addEventListener('pointerleave', function () {
+    hovering = false; st.ptxT = 0; st.ptyT = 0; canvas.style.cursor = 'default';
+  });
+  canvas.addEventListener('pointerdown', function (e) {
+    const p = local(e);
+    if (hitTest(p[0], p[1])) pressed = true;
+  });
+  const release = function () { pressed = false; };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  canvas.addEventListener('click', function (e) {
+    if (e.detail === 0) return;                    // keyboard path handled below
+    const p = local(e);
+    if (hitTest(p[0], p[1])) toggle();
+  });
+  canvas.addEventListener('keydown', function (e) {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); }
+  });
+  canvas.addEventListener('focus', function () {
+    try { kbFocus = canvas.matches(':focus-visible'); } catch (_) { kbFocus = false; }
+    hintEl.classList.toggle('focus', kbFocus);
+  });
+  canvas.addEventListener('blur', function () { kbFocus = false; hintEl.classList.remove('focus'); });
+
+  // ---- Main loop ----
+  let last = performance.now();
+  function frame(now) {
+    let dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    let rem = dt;
+    while (rem > 0) { const d = Math.min(rem, 1 / 120); stepPhysics(d); rem -= d; }
+    stepSoft(dt);
+    render(now / 1000);
+    requestAnimationFrame(frame);
+  }
+  hintEl.textContent = (fineHover ? 'Click' : 'Tap') + ' the umbrella to close it';
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
